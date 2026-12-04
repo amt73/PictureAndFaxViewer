@@ -1,0 +1,427 @@
+import AppKit
+import Combine
+import SwiftUI
+
+@MainActor
+public final class ViewerViewModel: ObservableObject {
+    // MARK: - Folder & Image State
+    @Published public var folderFiles: [URL] = []
+    @Published public var currentIndex: Int = 0
+    @Published public var currentPage: Int = 0
+    @Published public var currentImage: NSImage?
+    @Published public var metadata: ImageMetadata?
+    @Published public var errorMessage: String?
+    @Published public var statusBanner: String?
+
+    // MARK: - Zoom & Pan
+    @Published public var zoomMode: ZoomMode = .bestFit
+    @Published public var panOffset: CGSize = .zero
+
+    // MARK: - Slideshow
+    @Published public var isSlideshowActive: Bool = false
+    @Published public var isSlideshowPaused: Bool = false
+    @Published public var slideshowInterval: TimeInterval = 3.0
+
+    // MARK: - Annotations
+    @Published public var showAnnotationToolbar: Bool = false
+    @Published public var selectedTool: AnnotationTool = .freehand
+    @Published public var selectedColor: CodableColor = .classicRed
+    @Published public var lineWidth: Double = 3.0
+    @Published public var annotations: [AnnotationItem] = []
+    @Published public var showAnnotationsLayer: Bool = true
+
+    // MARK: - UI State
+    @Published public var showPropertiesSheet: Bool = false
+    @Published public var showPrintWizardSheet: Bool = false
+    @Published public var classicXPTheme: Bool = false
+    @Published public var pendingTextLocation: NormalizedPoint?
+    @Published public var pendingTextIsSticky: Bool = false
+    @Published public var pendingTextDraft: String = ""
+
+    private var gifFrames: [(image: NSImage, delay: TimeInterval)]?
+    private var gifFrameIndex: Int = 0
+    private var gifTimer: Timer?
+    private var slideshowTimer: Timer?
+    private var statusTimer: Timer?
+
+    public init() {}
+
+    public var currentURL: URL? {
+        guard currentIndex >= 0, currentIndex < folderFiles.count else { return nil }
+        return folderFiles[currentIndex]
+    }
+
+    public var hasImages: Bool {
+        !folderFiles.isEmpty
+    }
+
+    public var pageCount: Int {
+        metadata?.pageCount ?? 1
+    }
+
+    public var isMultiPageDocument: Bool {
+        guard let meta = metadata else { return false }
+        return meta.pageCount > 1 && !meta.isAnimatedGIF
+    }
+
+    public var currentPageAnnotations: [AnnotationItem] {
+        guard showAnnotationsLayer else { return [] }
+        return annotations.filter { $0.pageIndex == currentPage }
+    }
+
+    // MARK: - Opening Files & Folders
+
+    public func openURL(_ url: URL) {
+        let result = ImageEngine.scanFolder(for: url)
+        folderFiles = result.files
+        currentIndex = result.selectedIndex
+        currentPage = 0
+        loadCurrentImage()
+    }
+
+    public func openFilePanel() {
+        let panel = NSOpenPanel()
+        panel.title = "Open Picture or Folder"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        if panel.runModal() == .OK, let url = panel.url {
+            openURL(url)
+        }
+    }
+
+    public func loadCurrentImage() {
+        stopGIFPlayback()
+        errorMessage = nil
+        panOffset = .zero
+
+        guard let url = currentURL else {
+            currentImage = nil
+            metadata = nil
+            annotations = []
+            return
+        }
+
+        do {
+            let loaded = try ImageEngine.loadPage(from: url, pageIndex: currentPage)
+            currentImage = loaded.image
+            metadata = loaded.metadata
+            gifFrames = loaded.gifFrames
+            annotations = ImageEngine.loadAnnotations(for: url)
+            if loaded.gifFrames != nil {
+                startGIFPlayback()
+            }
+        } catch {
+            currentImage = nil
+            metadata = nil
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Picture Navigation
+
+    public func nextPicture() {
+        guard !folderFiles.isEmpty else { return }
+        currentIndex = (currentIndex + 1) % folderFiles.count
+        currentPage = 0
+        zoomMode = .bestFit
+        loadCurrentImage()
+    }
+
+    public func previousPicture() {
+        guard !folderFiles.isEmpty else { return }
+        currentIndex = (currentIndex - 1 + folderFiles.count) % folderFiles.count
+        currentPage = 0
+        zoomMode = .bestFit
+        loadCurrentImage()
+    }
+
+    // MARK: - Multi-page TIFF / Fax Navigation
+
+    public func nextPage() {
+        guard isMultiPageDocument, currentPage + 1 < pageCount else { return }
+        currentPage += 1
+        loadCurrentImage()
+    }
+
+    public func previousPage() {
+        guard isMultiPageDocument, currentPage > 0 else { return }
+        currentPage -= 1
+        loadCurrentImage()
+    }
+
+    public func goToPage(_ page: Int) {
+        guard isMultiPageDocument else { return }
+        let clamped = min(max(0, page), pageCount - 1)
+        if clamped != currentPage {
+            currentPage = clamped
+            loadCurrentImage()
+        }
+    }
+
+    // MARK: - Zoom & Pan
+
+    public func effectiveScale(in viewportSize: CGSize) -> CGFloat {
+        guard let img = currentImage, img.size.width > 0, img.size.height > 0 else { return 1.0 }
+        let fitScale = min(viewportSize.width / img.size.width, viewportSize.height / img.size.height)
+        switch zoomMode {
+        case .bestFit:
+            return min(1.0, max(0.05, fitScale))
+        case .actualSize:
+            return 1.0
+        case .custom(let s):
+            return min(16.0, max(0.05, s))
+        }
+    }
+
+    public func zoomIn(viewportSize: CGSize) {
+        let current = effectiveScale(in: viewportSize)
+        let next = min(16.0, current * 1.25)
+        zoomMode = .custom(next)
+    }
+
+    public func zoomOut(viewportSize: CGSize) {
+        let current = effectiveScale(in: viewportSize)
+        let next = max(0.05, current / 1.25)
+        zoomMode = .custom(next)
+    }
+
+    public func toggleBestFitActualSize() {
+        switch zoomMode {
+        case .bestFit:
+            zoomMode = .actualSize
+        case .actualSize, .custom:
+            zoomMode = .bestFit
+            panOffset = .zero
+        }
+    }
+
+    public func setBestFit() {
+        zoomMode = .bestFit
+        panOffset = .zero
+    }
+
+    public func setActualSize() {
+        zoomMode = .actualSize
+        panOffset = .zero
+    }
+
+    // MARK: - Rotation
+
+    public func rotateClockwise() {
+        rotate(clockwise: true)
+    }
+
+    public func rotateCounterclockwise() {
+        rotate(clockwise: false)
+    }
+
+    private func rotate(clockwise: Bool) {
+        guard let url = currentURL else { return }
+        do {
+            try ImageEngine.rotateOnDisk(url: url, pageIndex: currentPage, clockwise: clockwise)
+            loadCurrentImage()
+            showTemporaryStatus(clockwise ? "Rotated 90° Clockwise" : "Rotated 90° Counterclockwise")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Slideshow
+
+    public func startSlideshow() {
+        guard hasImages else { return }
+        isSlideshowActive = true
+        isSlideshowPaused = false
+        zoomMode = .bestFit
+        panOffset = .zero
+        scheduleSlideshowTimer()
+    }
+
+    public func stopSlideshow() {
+        isSlideshowActive = false
+        isSlideshowPaused = false
+        slideshowTimer?.invalidate()
+        slideshowTimer = nil
+    }
+
+    public func toggleSlideshow() {
+        if isSlideshowActive {
+            stopSlideshow()
+        } else {
+            startSlideshow()
+        }
+    }
+
+    public func toggleSlideshowPause() {
+        guard isSlideshowActive else { return }
+        isSlideshowPaused.toggle()
+        if isSlideshowPaused {
+            slideshowTimer?.invalidate()
+            slideshowTimer = nil
+        } else {
+            scheduleSlideshowTimer()
+        }
+    }
+
+    private func scheduleSlideshowTimer() {
+        slideshowTimer?.invalidate()
+        slideshowTimer = Timer.scheduledTimer(withTimeInterval: slideshowInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                self?.nextPicture()
+            }
+        }
+    }
+
+    // MARK: - File & System Actions
+
+    public func deleteCurrentPicture() {
+        guard let url = currentURL else { return }
+        let alert = NSAlert()
+        alert.messageText = "Are you sure you want to move \"\(url.lastPathComponent)\" to the Trash?"
+        alert.informativeText = "You can restore it later from the Trash."
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "Move to Trash")
+        alert.addButton(withTitle: "Cancel")
+
+        if alert.runModal() == .alertFirstButtonReturn {
+            do {
+                try ImageEngine.moveToTrash(url: url)
+                folderFiles.remove(at: currentIndex)
+                if folderFiles.isEmpty {
+                    currentIndex = 0
+                } else if currentIndex >= folderFiles.count {
+                    currentIndex = folderFiles.count - 1
+                }
+                currentPage = 0
+                loadCurrentImage()
+                showTemporaryStatus("Moved to Trash")
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    public func printCurrentPicture() {
+        guard currentImage != nil, currentURL != nil else { return }
+        showPrintWizardSheet = true
+    }
+
+    public func copyToFolder() {
+        guard let url = currentURL else { return }
+        ImageEngine.copyToFolder(sourceURL: url)
+    }
+
+    public func copyImageToClipboard() {
+        guard let img = currentImage else { return }
+        let toCopy = currentPageAnnotations.isEmpty
+            ? img
+            : ImageEngine.renderAnnotatedImage(baseImage: img, annotations: currentPageAnnotations)
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects([toCopy])
+        showTemporaryStatus("Copied to Clipboard")
+    }
+
+    public func openForEditing() {
+        guard let url = currentURL else { return }
+        ImageEngine.openForEditing(url: url)
+    }
+
+    public func setAsDesktopBackground() {
+        guard let url = currentURL else { return }
+        do {
+            try ImageEngine.setAsDesktopBackground(url: url)
+            showTemporaryStatus("Set as Desktop Background")
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    // MARK: - Annotations Management
+
+    public func addAnnotation(_ item: AnnotationItem) {
+        annotations.append(item)
+        persistAnnotations()
+    }
+
+    public func undoAnnotation() {
+        if let idx = annotations.lastIndex(where: { $0.pageIndex == currentPage }) {
+            annotations.remove(at: idx)
+            persistAnnotations()
+        }
+    }
+
+    public func clearPageAnnotations() {
+        annotations.removeAll { $0.pageIndex == currentPage }
+        persistAnnotations()
+    }
+
+    public func commitPendingText() {
+        guard let pt = pendingTextLocation else { return }
+        let trimmed = pendingTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty {
+            let item = AnnotationItem(
+                pageIndex: currentPage,
+                kind: pendingTextIsSticky ? .stickyNote : .text,
+                points: [pt],
+                color: pendingTextIsSticky ? .stickyYellow : selectedColor,
+                lineWidth: lineWidth,
+                text: trimmed
+            )
+            addAnnotation(item)
+        }
+        pendingTextLocation = nil
+        pendingTextDraft = ""
+    }
+
+    public func exportAnnotatedCopy() {
+        guard let img = currentImage, let url = currentURL else { return }
+        let rendered = ImageEngine.renderAnnotatedImage(baseImage: img, annotations: currentPageAnnotations)
+        let baseName = url.deletingPathExtension().lastPathComponent
+        ImageEngine.exportAnnotatedImage(rendered, suggestedName: "\(baseName)-annotated.tiff")
+    }
+
+    private func persistAnnotations() {
+        guard let url = currentURL else { return }
+        try? ImageEngine.saveAnnotations(annotations, for: url)
+    }
+
+    // MARK: - Animated GIF Playback
+
+    private func startGIFPlayback() {
+        guard let frames = gifFrames, frames.count > 1 else { return }
+        gifFrameIndex = 0
+        scheduleNextGIFFrame()
+    }
+
+    private func scheduleNextGIFFrame() {
+        guard let frames = gifFrames, !frames.isEmpty else { return }
+        let frame = frames[gifFrameIndex]
+        currentImage = frame.image
+        gifTimer?.invalidate()
+        gifTimer = Timer.scheduledTimer(withTimeInterval: frame.delay, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let frames = self.gifFrames, !frames.isEmpty else { return }
+                self.gifFrameIndex = (self.gifFrameIndex + 1) % frames.count
+                self.scheduleNextGIFFrame()
+            }
+        }
+    }
+
+    private func stopGIFPlayback() {
+        gifTimer?.invalidate()
+        gifTimer = nil
+        gifFrames = nil
+    }
+
+    private func showTemporaryStatus(_ message: String) {
+        statusBanner = message
+        statusTimer?.invalidate()
+        statusTimer = Timer.scheduledTimer(withTimeInterval: 2.2, repeats: false) { [weak self] _ in
+            Task { @MainActor in
+                self?.statusBanner = nil
+            }
+        }
+    }
+}
