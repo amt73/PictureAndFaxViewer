@@ -6,24 +6,30 @@ struct PrintWizardSheetView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedTemplate: PrintLayoutTemplate = .fullPage
-    @State private var includeAllInFolder: Bool = false
+    @State private var selectedURLs: Set<URL> = []
     @State private var copiesPerImage: Int = 1
     @State private var cropToFill: Bool = false
     @State private var showFilenames: Bool = false
     @State private var landscape: Bool = false
     @State private var previewPage: Int = 0
 
-    @State private var loadedFolderImages: [(url: URL, image: NSImage)] = []
+    @State private var loadedImagesCache: [URL: NSImage] = [:]
 
     private var activeItems: [(url: URL, image: NSImage)] {
-        if includeAllInFolder {
-            return loadedFolderImages
+        var result: [(URL, NSImage)] = []
+        for url in viewModel.folderFiles where selectedURLs.contains(url) {
+            if url == viewModel.currentURL, let currentImg = viewModel.currentImage {
+                let finalImg = viewModel.currentPageAnnotations.isEmpty
+                    ? currentImg
+                    : ImageEngine.renderAnnotatedImage(baseImage: currentImg, annotations: viewModel.currentPageAnnotations)
+                result.append((url, finalImg))
+            } else if let cached = loadedImagesCache[url] {
+                result.append((url, cached))
+            } else if let thumb = viewModel.thumbnails[url] {
+                result.append((url, thumb))
+            }
         }
-        guard let url = viewModel.currentURL, let img = viewModel.currentImage else { return [] }
-        let finalImg = viewModel.currentPageAnnotations.isEmpty
-            ? img
-            : ImageEngine.renderAnnotatedImage(baseImage: img, annotations: viewModel.currentPageAnnotations)
-        return [(url, finalImg)]
+        return result
     }
 
     private var expandedPreviewItems: [(name: String, image: NSImage)] {
@@ -111,17 +117,89 @@ struct PrintWizardSheetView: View {
 
                         Divider()
 
-                        Text("Pictures & Options")
-                            .font(.subheadline.weight(.semibold))
-
-                        Toggle("All pictures in folder (\(viewModel.folderFiles.count))", isOn: $includeAllInFolder)
-                            .disabled(viewModel.folderFiles.count <= 1)
-                            .onChange(of: includeAllInFolder) { _, newValue in
+                        HStack {
+                            Text("Pictures (\(selectedURLs.count)/\(viewModel.folderFiles.count))")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Button("All") {
+                                selectedURLs = Set(viewModel.folderFiles)
                                 previewPage = 0
-                                if newValue && loadedFolderImages.isEmpty {
-                                    loadAllFolderImages()
+                                loadSelectedImages()
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+
+                            Button("Current") {
+                                if let cur = viewModel.currentURL {
+                                    selectedURLs = [cur]
+                                }
+                                previewPage = 0
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+
+                            Button("None") {
+                                selectedURLs.removeAll()
+                                previewPage = 0
+                            }
+                            .font(.caption)
+                            .buttonStyle(.borderless)
+                        }
+
+                        if viewModel.folderFiles.count > 1 {
+                            ScrollView {
+                                LazyVStack(spacing: 4) {
+                                    ForEach(viewModel.folderFiles, id: \.self) { url in
+                                        let isChecked = selectedURLs.contains(url)
+                                        Button {
+                                            toggleSelection(for: url)
+                                        } label: {
+                                            HStack(spacing: 8) {
+                                                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                                                    .foregroundColor(isChecked ? .accentColor : .secondary)
+                                                    .font(.system(size: 13))
+
+                                                if let thumb = viewModel.thumbnails[url] {
+                                                    Image(nsImage: thumb)
+                                                        .resizable()
+                                                        .aspectRatio(contentMode: .fill)
+                                                        .frame(width: 24, height: 20)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 3))
+                                                } else {
+                                                    Image(systemName: "photo")
+                                                        .frame(width: 24, height: 20)
+                                                        .foregroundColor(.secondary)
+                                                }
+
+                                                Text(url.lastPathComponent)
+                                                    .font(.system(size: 11.5))
+                                                    .lineLimit(1)
+                                                    .truncationMode(.middle)
+                                                Spacer()
+                                            }
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 4)
+                                            .background(
+                                                RoundedRectangle(cornerRadius: 4)
+                                                    .fill(isChecked ? Color.accentColor.opacity(0.12) : Color.clear)
+                                            )
+                                        }
+                                        .buttonStyle(.plain)
+                                        .onAppear {
+                                            viewModel.loadThumbnailIfNeeded(for: url)
+                                        }
+                                    }
                                 }
                             }
+                            .frame(maxHeight: 150)
+                            .padding(4)
+                            .background(Color.black.opacity(0.22))
+                            .clipShape(RoundedRectangle(cornerRadius: 6))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6)
+                                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                            )
+                        }
 
                         Stepper("Copies per picture: \(copiesPerImage)", value: $copiesPerImage, in: 1...20)
                             .onChange(of: copiesPerImage) { _, _ in
@@ -234,7 +312,12 @@ struct PrintWizardSheetView: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 12)
         }
-        .frame(width: 780, height: 560)
+        .frame(width: 820, height: 600)
+        .onAppear {
+            if selectedURLs.isEmpty, let current = viewModel.currentURL {
+                selectedURLs = [current]
+            }
+        }
     }
 
     @ViewBuilder
@@ -275,13 +358,29 @@ struct PrintWizardSheetView: View {
         }
     }
 
-    private func loadAllFolderImages() {
-        var loaded: [(URL, NSImage)] = []
-        for url in viewModel.folderFiles {
-            if let page = try? ImageEngine.loadPage(from: url, pageIndex: 0) {
-                loaded.append((url, page.image))
+    private func toggleSelection(for url: URL) {
+        if selectedURLs.contains(url) {
+            selectedURLs.remove(url)
+        } else {
+            selectedURLs.insert(url)
+            loadImageIfNeeded(for: url)
+        }
+        previewPage = min(previewPage, max(0, totalPages - 1))
+    }
+
+    private func loadSelectedImages() {
+        for url in selectedURLs {
+            loadImageIfNeeded(for: url)
+        }
+    }
+
+    private func loadImageIfNeeded(for url: URL) {
+        if url == viewModel.currentURL || loadedImagesCache[url] != nil { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let page = try? ImageEngine.loadPage(from: url, pageIndex: 0) else { return }
+            DispatchQueue.main.async {
+                loadedImagesCache[url] = page.image
             }
         }
-        loadedFolderImages = loaded
     }
 }
