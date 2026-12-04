@@ -33,6 +33,8 @@ public final class ViewerViewModel: ObservableObject {
     // MARK: - UI State
     @Published public var showPropertiesSheet: Bool = false
     @Published public var showPrintWizardSheet: Bool = false
+    @Published public var showFilmstrip: Bool = true
+    @Published public var thumbnails: [URL: NSImage] = [:]
     @Published public var classicXPTheme: Bool = false
     @Published public var pendingTextLocation: NormalizedPoint?
     @Published public var pendingTextIsSticky: Bool = false
@@ -76,7 +78,26 @@ public final class ViewerViewModel: ObservableObject {
         folderFiles = result.files
         currentIndex = result.selectedIndex
         currentPage = 0
+        thumbnails.removeAll()
         loadCurrentImage()
+    }
+
+    public func selectPicture(at index: Int) {
+        guard index >= 0, index < folderFiles.count, index != currentIndex else { return }
+        currentIndex = index
+        currentPage = 0
+        zoomMode = .bestFit
+        loadCurrentImage()
+    }
+
+    public func loadThumbnailIfNeeded(for url: URL) {
+        if thumbnails[url] != nil { return }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            guard let thumb = ImageEngine.loadThumbnail(from: url, maxPixelSize: 160) else { return }
+            Task { @MainActor [weak self] in
+                self?.thumbnails[url] = thumb
+            }
+        }
     }
 
     public func openFilePanel() {
@@ -220,6 +241,8 @@ public final class ViewerViewModel: ObservableObject {
         guard let url = currentURL else { return }
         do {
             try ImageEngine.rotateOnDisk(url: url, pageIndex: currentPage, clockwise: clockwise)
+            thumbnails.removeValue(forKey: url)
+            loadThumbnailIfNeeded(for: url)
             loadCurrentImage()
             showTemporaryStatus(clockwise ? "Rotated 90° Clockwise" : "Rotated 90° Counterclockwise")
         } catch {
@@ -321,6 +344,11 @@ public final class ViewerViewModel: ObservableObject {
         pb.clearContents()
         pb.writeObjects([toCopy])
         showTemporaryStatus("Copied to Clipboard")
+    }
+
+    public func emailCurrentPicture() {
+        guard let url = currentURL else { return }
+        ImageEngine.emailPicture(url: url)
     }
 
     public func openForEditing() {

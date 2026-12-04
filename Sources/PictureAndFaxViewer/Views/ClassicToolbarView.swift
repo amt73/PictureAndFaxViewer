@@ -4,6 +4,7 @@ import SwiftUI
 struct ClassicToolbarView: View {
     @ObservedObject var viewModel: ViewerViewModel
     let viewportSize: CGSize
+    @State private var showZoomSliderPopover = false
 
     var body: some View {
         VStack(spacing: 6) {
@@ -91,13 +92,30 @@ struct ClassicToolbarView: View {
 
                 ToolbarDivider()
 
-                // Zoom In / Zoom Out
+                // Zoom In / Zoom Out / Popup Zoom Slider (Photos_PopupSlider)
                 ToolbarIconButton(
                     systemName: "plus.magnifyingglass",
                     helpText: "Zoom In (+)",
                     disabled: viewModel.currentImage == nil
                 ) {
                     viewModel.zoomIn(viewportSize: viewportSize)
+                }
+
+                Button {
+                    showZoomSliderPopover.toggle()
+                } label: {
+                    Text(viewModel.zoomMode.label)
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundColor(viewModel.currentImage == nil ? .secondary.opacity(0.45) : .primary)
+                        .padding(.horizontal, 6)
+                        .frame(height: 24)
+                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.white.opacity(0.08)))
+                }
+                .buttonStyle(.plain)
+                .disabled(viewModel.currentImage == nil)
+                .help("Zoom Slider")
+                .popover(isPresented: $showZoomSliderPopover, arrowEdge: .top) {
+                    ZoomSliderPopoverView(viewModel: viewModel, viewportSize: viewportSize)
                 }
 
                 ToolbarIconButton(
@@ -141,10 +159,18 @@ struct ClassicToolbarView: View {
 
                 ToolbarIconButton(
                     systemName: "printer",
-                    helpText: "Print (Cmd+P)",
+                    helpText: "Print / Photo Printing Wizard (Cmd+P)",
                     disabled: viewModel.currentImage == nil
                 ) {
                     viewModel.printCurrentPicture()
+                }
+
+                ToolbarIconButton(
+                    systemName: "envelope",
+                    helpText: "E-mail Picture",
+                    disabled: viewModel.currentURL == nil
+                ) {
+                    viewModel.emailCurrentPicture()
                 }
 
                 ToolbarIconButton(
@@ -165,7 +191,18 @@ struct ClassicToolbarView: View {
 
                 ToolbarDivider()
 
-                // Annotation Toolbar Toggle & Properties
+                // Filmstrip, Annotation Toolbar Toggle & Properties
+                ToolbarIconButton(
+                    systemName: "rectangle.grid.1x2",
+                    isActive: viewModel.showFilmstrip,
+                    helpText: "Show/Hide Folder Thumbnails (Cmd+T)",
+                    disabled: viewModel.folderFiles.count <= 1
+                ) {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        viewModel.showFilmstrip.toggle()
+                    }
+                }
+
                 ToolbarIconButton(
                     systemName: "highlighter",
                     isActive: viewModel.showAnnotationToolbar,
@@ -364,5 +401,49 @@ private struct ToolbarDivider: View {
             .fill(Color.white.opacity(0.16))
             .frame(width: 1, height: 18)
             .padding(.horizontal, 3)
+    }
+}
+
+/// Popup Zoom Slider matching PhotoViewer.dll's `Photos_PopupSlider`.
+private struct ZoomSliderPopoverView: View {
+    @ObservedObject var viewModel: ViewerViewModel
+    let viewportSize: CGSize
+
+    var body: some View {
+        let current = Double(viewModel.effectiveScale(in: viewportSize))
+        VStack(spacing: 10) {
+            HStack {
+                Text("Zoom")
+                    .font(.caption.weight(.semibold))
+                Spacer()
+                Text("\(Int((current * 100).rounded()))%")
+                    .font(.caption.monospacedDigit())
+                    .foregroundColor(.secondary)
+            }
+
+            Slider(
+                value: Binding(
+                    get: { current },
+                    set: { viewModel.zoomMode = .custom(CGFloat($0)) }
+                ),
+                in: 0.1...8.0
+            )
+            .frame(width: 180)
+
+            HStack(spacing: 8) {
+                Button("Best Fit") {
+                    viewModel.setBestFit()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+
+                Button("100%") {
+                    viewModel.setActualSize()
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+            }
+        }
+        .padding(12)
     }
 }

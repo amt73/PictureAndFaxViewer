@@ -31,10 +31,14 @@ struct MainViewerView: View {
                     }
                 }
 
-                // Bottom Classic Floating Toolbar
+                // Bottom Filmstrip + Classic Floating Toolbar
                 if !viewModel.isSlideshowActive {
-                    VStack {
+                    VStack(spacing: 8) {
                         Spacer()
+                        if viewModel.showFilmstrip && viewModel.folderFiles.count > 1 {
+                            FilmstripView(viewModel: viewModel)
+                                .transition(.move(edge: .bottom).combined(with: .opacity))
+                        }
                         ClassicToolbarView(viewModel: viewModel, viewportSize: geo.size)
                             .padding(.bottom, 14)
                     }
@@ -116,7 +120,8 @@ struct MainViewerView: View {
     @ViewBuilder
     private func imageCanvas(image: NSImage, viewportSize: CGSize) -> some View {
         let padding: CGFloat = 40
-        let toolbarReserve: CGFloat = viewModel.isMultiPageDocument ? 140 : 108
+        let hasFilmstrip = viewModel.showFilmstrip && viewModel.folderFiles.count > 1
+        let toolbarReserve: CGFloat = (viewModel.isMultiPageDocument ? 140 : 108) + (hasFilmstrip ? 76 : 0)
         let usableSize = CGSize(
             width: max(120, viewportSize.width - padding),
             height: max(120, viewportSize.height - toolbarReserve)
@@ -136,7 +141,7 @@ struct MainViewerView: View {
 
             AnnotationOverlayView(viewModel: viewModel, displaySize: displaySize)
         }
-        .padding(.bottom, viewModel.isMultiPageDocument ? 84 : 56)
+        .padding(.bottom, (viewModel.isMultiPageDocument ? 84 : 56) + (hasFilmstrip ? 76 : 0))
         .offset(viewModel.panOffset)
         .gesture(
             DragGesture()

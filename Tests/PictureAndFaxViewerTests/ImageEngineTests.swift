@@ -96,6 +96,10 @@ final class ImageEngineTests: XCTestCase {
         let rendered = ImageEngine.renderAnnotatedImage(baseImage: loadedImg.image, annotations: loaded)
         XCTAssertEqual(rendered.size.width, 200)
         XCTAssertEqual(rendered.size.height, 150)
+
+        let thumb = ImageEngine.loadThumbnail(from: pngURL, maxPixelSize: 80)
+        XCTAssertNotNil(thumb)
+        XCTAssertLessThanOrEqual(max(thumb!.size.width, thumb!.size.height), 80)
     }
 
     func testLaunchCommandParsingForShimgvwExports() {

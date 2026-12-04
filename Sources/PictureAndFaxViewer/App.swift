@@ -160,6 +160,8 @@ struct PictureAndFaxViewerApp: App {
 
                 Divider()
 
+                Toggle("Folder Thumbnails (Filmstrip)", isOn: $viewModel.showFilmstrip)
+                    .keyboardShortcut("t", modifiers: .command)
                 Toggle("Annotations Toolbar", isOn: $viewModel.showAnnotationToolbar)
                 Toggle("Classic XP Theme", isOn: $viewModel.classicXPTheme)
             }

@@ -89,6 +89,22 @@ public enum ImageEngine {
         return (nsImage, metadata, gifFrames)
     }
 
+    /// Loads a fast, EXIF-oriented thumbnail using embedded thumbnails when available
+    /// (matching PhotoViewer.dll's `UseEmbeddedThumbnails` behavior).
+    public static func loadThumbnail(from url: URL, maxPixelSize: Int = 160) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageIfAbsent: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+            kCGImageSourceShouldCacheImmediately: true
+        ]
+        guard let cgThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSImage(cgImage: cgThumb, size: NSSize(width: cgThumb.width, height: cgThumb.height))
+    }
+
     private static func extractMetadata(
         url: URL,
         source: CGImageSource,
@@ -623,6 +639,15 @@ public enum ImageEngine {
             if let data {
                 try? data.write(to: dest)
             }
+        }
+    }
+
+    @MainActor
+    public static func emailPicture(url: URL) {
+        if let mailService = NSSharingService(named: .composeEmail), mailService.canPerform(withItems: [url]) {
+            mailService.perform(withItems: [url])
+        } else {
+            NSWorkspace.shared.open(url)
         }
     }
 
