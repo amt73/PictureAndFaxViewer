@@ -68,6 +68,11 @@ struct MainViewerView: View {
             .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 handleDrop(providers: providers)
             }
+            .onChange(of: geo.size) { _, _ in
+                if viewModel.zoomMode != .actualSize {
+                    viewModel.setBestFit()
+                }
+            }
             .overlay(
                 RoundedRectangle(cornerRadius: 4)
                     .stroke(Color.accentColor, lineWidth: isDropTargeted ? 3 : 0)
