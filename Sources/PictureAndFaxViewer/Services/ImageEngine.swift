@@ -143,7 +143,18 @@ public enum ImageEngine {
 
         let exif = props[kCGImagePropertyExifDictionary] as? [CFString: Any]
         let tiff = props[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+        let gps = props[kCGImagePropertyGPSDictionary] as? [CFString: Any]
         let colorProfileName = props[kCGImagePropertyProfileName] as? String
+
+        var gpsLat: Double? = nil
+        var gpsLon: Double? = nil
+        if let rawLat = gps?[kCGImagePropertyGPSLatitude] as? Double,
+           let rawLon = gps?[kCGImagePropertyGPSLongitude] as? Double {
+            let latRef = (gps?[kCGImagePropertyGPSLatitudeRef] as? String)?.uppercased() ?? "N"
+            let lonRef = (gps?[kCGImagePropertyGPSLongitudeRef] as? String)?.uppercased() ?? "E"
+            gpsLat = (latRef == "S") ? -abs(rawLat) : abs(rawLat)
+            gpsLon = (lonRef == "W") ? -abs(rawLon) : abs(rawLon)
+        }
 
         let compression = describeCompression(uti: uti, tiff: tiff)
         let rawDataFormat = "\(colorModel)\(bitDepth.map { " \($0)-bit" } ?? "")"
@@ -189,6 +200,8 @@ public enum ImageEngine {
             exifCamera: camera.isEmpty ? nil : camera,
             exifDateTaken: dateTaken,
             exifExposure: exposureParts.isEmpty ? nil : exposureParts.joined(separator: " • "),
+            gpsLatitude: gpsLat,
+            gpsLongitude: gpsLon,
             isReadOnly: !isWritable
         )
     }

@@ -185,6 +185,8 @@ public struct ImageMetadata: Equatable {
     public var exifCamera: String?
     public var exifDateTaken: String?
     public var exifExposure: String?
+    public var gpsLatitude: Double?
+    public var gpsLongitude: Double?
     public var isReadOnly: Bool
 
     public var formattedFileSize: String {

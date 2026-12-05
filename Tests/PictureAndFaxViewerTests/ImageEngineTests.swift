@@ -127,6 +127,32 @@ final class ImageEngineTests: XCTestCase {
         )
     }
 
+    func testGPSExtractionFromEXIF() throws {
+        let jpgURL = tempDir.appendingPathComponent("geo.jpg")
+        let cg = makeSolidCGImage(width: 120, height: 90)
+        guard let dest = CGImageDestinationCreateWithURL(jpgURL as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else {
+            XCTFail("Failed to create JPEG destination")
+            return
+        }
+        let gpsDict: [CFString: Any] = [
+            kCGImagePropertyGPSLatitude: 41.0082,
+            kCGImagePropertyGPSLatitudeRef: "N",
+            kCGImagePropertyGPSLongitude: 28.9784,
+            kCGImagePropertyGPSLongitudeRef: "E"
+        ]
+        let props: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: gpsDict
+        ]
+        CGImageDestinationAddImage(dest, cg, props as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+
+        let loaded = try ImageEngine.loadPage(from: jpgURL, pageIndex: 0)
+        XCTAssertNotNil(loaded.metadata.gpsLatitude)
+        XCTAssertNotNil(loaded.metadata.gpsLongitude)
+        XCTAssertEqual(loaded.metadata.gpsLatitude!, 41.0082, accuracy: 0.001)
+        XCTAssertEqual(loaded.metadata.gpsLongitude!, 28.9784, accuracy: 0.001)
+    }
+
     private func makeSolidCGImage(width: Int, height: Int) -> CGImage {
         let cs = CGColorSpaceCreateDeviceRGB()
         let ctx = CGContext(

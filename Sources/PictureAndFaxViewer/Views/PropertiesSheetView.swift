@@ -1,9 +1,15 @@
+import MapKit
 import SwiftUI
 
-/// Properties / Summary inspector sheet displaying file, image, TIFF page, and EXIF details.
+/// Properties / Summary inspector sheet displaying file, image, TIFF page, EXIF, and GPS map details.
 struct PropertiesSheetView: View {
     let metadata: ImageMetadata
     @Environment(\.dismiss) private var dismiss
+
+    private var gpsCoordinate: CLLocationCoordinate2D? {
+        guard let lat = metadata.gpsLatitude, let lon = metadata.gpsLongitude else { return nil }
+        return CLLocationCoordinate2D(latitude: lat, longitude: lon)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -58,14 +64,44 @@ struct PropertiesSheetView: View {
                         propertyRow("Exposure", exposure)
                     }
                 }
+
+                if let lat = metadata.gpsLatitude, let lon = metadata.gpsLongitude {
+                    Divider()
+                    propertyRow("GPS", formatCoordinate(lat: lat, lon: lon))
+                }
             }
             .font(.system(size: 12.5))
 
-            Spacer(minLength: 12)
+            // Real Apple Maps view when GPS coordinates exist
+            if let coord = gpsCoordinate {
+                let region = MKCoordinateRegion(
+                    center: coord,
+                    span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
+                )
+                Map(initialPosition: .region(region)) {
+                    Marker(metadata.fileName, coordinate: coord)
+                }
+                .mapStyle(.standard(elevation: .realistic))
+                .frame(height: 195)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(Color.white.opacity(0.14), lineWidth: 1)
+                )
+            }
+
+            Spacer(minLength: 8)
 
             HStack {
                 Button("Reveal in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([metadata.fileURL])
+                }
+                if let coord = gpsCoordinate {
+                    Button("Open in Maps") {
+                        if let url = URL(string: "https://maps.apple.com/?ll=\(coord.latitude),\(coord.longitude)&q=\(metadata.fileName.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "Photo")") {
+                            NSWorkspace.shared.open(url)
+                        }
+                    }
                 }
                 Spacer()
                 Button("OK") {
@@ -75,7 +111,7 @@ struct PropertiesSheetView: View {
             }
         }
         .padding(22)
-        .frame(minWidth: 500, idealWidth: 540, minHeight: 420)
+        .frame(minWidth: 520, idealWidth: 560, minHeight: gpsCoordinate != nil ? 600 : 420)
         .fixedSize(horizontal: false, vertical: true)
     }
 
@@ -89,5 +125,11 @@ struct PropertiesSheetView: View {
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func formatCoordinate(lat: Double, lon: Double) -> String {
+        let latDir = lat >= 0 ? "N" : "S"
+        let lonDir = lon >= 0 ? "E" : "W"
+        return String(format: "%.5f° %@, %.5f° %@", abs(lat), latDir, abs(lon), lonDir)
     }
 }
