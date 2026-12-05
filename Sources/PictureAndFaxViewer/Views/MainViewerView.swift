@@ -143,6 +143,9 @@ struct MainViewerView: View {
         }
         .padding(.bottom, (viewModel.isMultiPageDocument ? 84 : 56) + (hasFilmstrip ? 76 : 0))
         .offset(viewModel.panOffset)
+        .frame(width: viewportSize.width, height: viewportSize.height)
+        .clipped()
+        .contentShape(Rectangle())
         .gesture(
             DragGesture()
                 .onChanged { value in
