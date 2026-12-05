@@ -73,7 +73,14 @@ struct AnnotationOverlayView: View {
                 } else {
                     switch viewModel.selectedTool {
                     case .freehand, .highlighter:
-                        activePoints.append(norm)
+                        if let last = activePoints.last {
+                            let dist = hypot(norm.x - last.x, norm.y - last.y)
+                            if dist > 0.0025 {
+                                activePoints.append(norm)
+                            }
+                        } else {
+                            activePoints.append(norm)
+                        }
                     case .line, .rectangle, .redaction:
                         if activePoints.count == 1 {
                             activePoints.append(norm)

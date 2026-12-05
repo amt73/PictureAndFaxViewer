@@ -223,7 +223,10 @@ struct PrintWizardSheetView: View {
                     dismiss()
                 }
                 Button("Print...") {
-                    let items = activeItems
+                    let selected = viewModel.folderFiles.filter { selectedURLs.contains($0) }
+                    let current = viewModel.currentURL
+                    let currentImg = viewModel.currentImage
+                    let currentAnns = viewModel.currentPageAnnotations
                     let tpl = selectedTemplate
                     let copies = copiesPerImage
                     let crop = cropToFill
@@ -231,16 +234,29 @@ struct PrintWizardSheetView: View {
                     let land = landscape
                     let title = viewModel.currentURL?.lastPathComponent ?? "Photo Print"
                     dismiss()
-                    DispatchQueue.main.async {
-                        ImageEngine.printWithLayout(
-                            items: items,
-                            template: tpl,
-                            copiesPerImage: copies,
-                            cropToFill: crop,
-                            showFilenames: names,
-                            landscape: land,
-                            jobTitle: title
-                        )
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        var fullItems: [(url: URL, image: NSImage)] = []
+                        for url in selected {
+                            if url == current, let img = currentImg {
+                                let finalImg = currentAnns.isEmpty
+                                    ? img
+                                    : ImageEngine.renderAnnotatedImage(baseImage: img, annotations: currentAnns)
+                                fullItems.append((url, finalImg))
+                            } else if let page = try? ImageEngine.loadPage(from: url, pageIndex: 0) {
+                                fullItems.append((url, page.image))
+                            }
+                        }
+                        DispatchQueue.main.async {
+                            ImageEngine.printWithLayout(
+                                items: fullItems,
+                                template: tpl,
+                                copiesPerImage: copies,
+                                cropToFill: crop,
+                                showFilenames: names,
+                                landscape: land,
+                                jobTitle: title
+                            )
+                        }
                     }
                 }
                 .buttonStyle(.borderedProminent)
@@ -325,9 +341,9 @@ struct PrintWizardSheetView: View {
     private func loadImageIfNeeded(for url: URL) {
         if url == viewModel.currentURL || loadedImagesCache[url] != nil { return }
         DispatchQueue.global(qos: .userInitiated).async {
-            guard let page = try? ImageEngine.loadPage(from: url, pageIndex: 0) else { return }
+            guard let previewImg = ImageEngine.loadThumbnail(from: url, maxPixelSize: 480) else { return }
             DispatchQueue.main.async {
-                loadedImagesCache[url] = page.image
+                loadedImagesCache[url] = previewImg
             }
         }
     }

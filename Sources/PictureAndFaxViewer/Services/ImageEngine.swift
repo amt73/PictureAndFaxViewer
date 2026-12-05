@@ -16,7 +16,7 @@ public enum ImageEngine {
         let folderURL = isDir.boolValue ? url : url.deletingLastPathComponent()
         let contents = (try? FileManager.default.contentsOfDirectory(
             at: folderURL,
-            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isPackageKey],
             options: [.skipsHiddenFiles]
         )) ?? []
 

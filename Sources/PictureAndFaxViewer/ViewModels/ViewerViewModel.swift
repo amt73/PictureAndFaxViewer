@@ -48,6 +48,26 @@ public final class ViewerViewModel: ObservableObject {
     private var slideshowTimer: Timer?
     private var statusTimer: Timer?
 
+    private final class CachedPageBox: NSObject {
+        let image: NSImage
+        let metadata: ImageMetadata
+        let gifFrames: [(image: NSImage, delay: TimeInterval)]?
+        init(image: NSImage, metadata: ImageMetadata, gifFrames: [(image: NSImage, delay: TimeInterval)]?) {
+            self.image = image
+            self.metadata = metadata
+            self.gifFrames = gifFrames
+        }
+    }
+
+    private let pageCache: NSCache<NSString, CachedPageBox> = {
+        let cache = NSCache<NSString, CachedPageBox>()
+        cache.countLimit = 12
+        return cache
+    }()
+
+    private var thumbnailOrder: [URL] = []
+    private let maxCachedThumbnails = 350
+
     public init() {}
 
     public var currentURL: URL? {
@@ -88,6 +108,8 @@ public final class ViewerViewModel: ObservableObject {
         currentIndex = result.selectedIndex
         currentPage = 0
         thumbnails.removeAll()
+        thumbnailOrder.removeAll()
+        pageCache.removeAllObjects()
         loadCurrentImage()
     }
 
@@ -109,7 +131,15 @@ public final class ViewerViewModel: ObservableObject {
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let thumb = ImageEngine.loadThumbnail(from: url, maxPixelSize: 160) else { return }
             Task { @MainActor [weak self] in
-                self?.thumbnails[url] = thumb
+                guard let self else { return }
+                if self.thumbnails[url] == nil {
+                    self.thumbnailOrder.append(url)
+                    if self.thumbnailOrder.count > self.maxCachedThumbnails {
+                        let evicted = self.thumbnailOrder.removeFirst()
+                        self.thumbnails.removeValue(forKey: evicted)
+                    }
+                }
+                self.thumbnails[url] = thumb
             }
         }
     }
@@ -137,8 +167,23 @@ public final class ViewerViewModel: ObservableObject {
             return
         }
 
+        let cacheKey = "\(url.path)#\(currentPage)" as NSString
+        if let cached = pageCache.object(forKey: cacheKey) {
+            currentImage = cached.image
+            metadata = cached.metadata
+            gifFrames = cached.gifFrames
+            annotations = ImageEngine.loadAnnotations(for: url)
+            if cached.gifFrames != nil {
+                startGIFPlayback()
+            }
+            prefetchAdjacentImages()
+            return
+        }
+
         do {
             let loaded = try ImageEngine.loadPage(from: url, pageIndex: currentPage)
+            let box = CachedPageBox(image: loaded.image, metadata: loaded.metadata, gifFrames: loaded.gifFrames)
+            pageCache.setObject(box, forKey: cacheKey)
             currentImage = loaded.image
             metadata = loaded.metadata
             gifFrames = loaded.gifFrames
@@ -146,10 +191,32 @@ public final class ViewerViewModel: ObservableObject {
             if loaded.gifFrames != nil {
                 startGIFPlayback()
             }
+            prefetchAdjacentImages()
         } catch {
             currentImage = nil
             metadata = nil
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func prefetchAdjacentImages() {
+        let total = folderFiles.count
+        guard total > 1 else { return }
+        let indices = [
+            (currentIndex + 1) % total,
+            (currentIndex - 1 + total) % total
+        ]
+        for idx in indices where idx != currentIndex {
+            let targetURL = folderFiles[idx]
+            let rawKey = "\(targetURL.path)#0"
+            if pageCache.object(forKey: rawKey as NSString) != nil { continue }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                guard let loaded = try? ImageEngine.loadPage(from: targetURL, pageIndex: 0) else { return }
+                Task { @MainActor [weak self] in
+                    let box = CachedPageBox(image: loaded.image, metadata: loaded.metadata, gifFrames: loaded.gifFrames)
+                    self?.pageCache.setObject(box, forKey: rawKey as NSString)
+                }
+            }
         }
     }
 
@@ -255,6 +322,7 @@ public final class ViewerViewModel: ObservableObject {
         guard let url = currentURL else { return }
         do {
             try ImageEngine.rotateOnDisk(url: url, pageIndex: currentPage, clockwise: clockwise)
+            pageCache.removeObject(forKey: "\(url.path)#\(currentPage)" as NSString)
             thumbnails.removeValue(forKey: url)
             loadThumbnailIfNeeded(for: url)
             loadCurrentImage()
