@@ -14,6 +14,7 @@ struct PrintWizardSheetView: View {
     @State private var previewPage: Int = 0
 
     @State private var loadedImagesCache: [URL: NSImage] = [:]
+    @State private var showPicturePicker: Bool = false
 
     private var activeItems: [(url: URL, image: NSImage)] {
         var result: [(URL, NSImage)] = []
@@ -117,88 +118,25 @@ struct PrintWizardSheetView: View {
 
                         Divider()
 
-                        HStack {
-                            Text("Pictures (\(selectedURLs.count)/\(viewModel.folderFiles.count))")
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Pictures")
                                 .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Button("All") {
-                                selectedURLs = Set(viewModel.folderFiles)
-                                previewPage = 0
-                                loadSelectedImages()
+
+                            HStack {
+                                Text("\(selectedURLs.count) of \(viewModel.folderFiles.count) selected")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                                Spacer()
                             }
-                            .font(.caption)
-                            .buttonStyle(.borderless)
 
-                            Button("Current") {
-                                if let cur = viewModel.currentURL {
-                                    selectedURLs = [cur]
-                                }
-                                previewPage = 0
+                            Button {
+                                showPicturePicker = true
+                            } label: {
+                                Label("Select Pictures...", systemImage: "photo.on.rectangle.angled")
+                                    .frame(maxWidth: .infinity)
                             }
-                            .font(.caption)
-                            .buttonStyle(.borderless)
-
-                            Button("None") {
-                                selectedURLs.removeAll()
-                                previewPage = 0
-                            }
-                            .font(.caption)
-                            .buttonStyle(.borderless)
-                        }
-
-                        if viewModel.folderFiles.count > 1 {
-                            ScrollView {
-                                LazyVStack(spacing: 4) {
-                                    ForEach(viewModel.folderFiles, id: \.self) { url in
-                                        let isChecked = selectedURLs.contains(url)
-                                        Button {
-                                            toggleSelection(for: url)
-                                        } label: {
-                                            HStack(spacing: 8) {
-                                                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                                                    .foregroundColor(isChecked ? .accentColor : .secondary)
-                                                    .font(.system(size: 13))
-
-                                                if let thumb = viewModel.thumbnails[url] {
-                                                    Image(nsImage: thumb)
-                                                        .resizable()
-                                                        .aspectRatio(contentMode: .fill)
-                                                        .frame(width: 24, height: 20)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                                                } else {
-                                                    Image(systemName: "photo")
-                                                        .frame(width: 24, height: 20)
-                                                        .foregroundColor(.secondary)
-                                                }
-
-                                                Text(url.lastPathComponent)
-                                                    .font(.system(size: 11.5))
-                                                    .lineLimit(1)
-                                                    .truncationMode(.middle)
-                                                Spacer()
-                                            }
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 4)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 4)
-                                                    .fill(isChecked ? Color.accentColor.opacity(0.12) : Color.clear)
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                        .onAppear {
-                                            viewModel.loadThumbnailIfNeeded(for: url)
-                                        }
-                                    }
-                                }
-                            }
-                            .frame(maxHeight: 150)
-                            .padding(4)
-                            .background(Color.black.opacity(0.22))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .stroke(Color.white.opacity(0.1), lineWidth: 1)
-                            )
+                            .buttonStyle(.bordered)
+                            .disabled(viewModel.folderFiles.isEmpty)
                         }
 
                         Stepper("Copies per picture: \(copiesPerImage)", value: $copiesPerImage, in: 1...20)
@@ -318,6 +256,16 @@ struct PrintWizardSheetView: View {
                 selectedURLs = [current]
             }
         }
+        .sheet(isPresented: $showPicturePicker) {
+            PrintPicturePickerSheetView(
+                viewModel: viewModel,
+                selectedURLs: $selectedURLs,
+                onDone: {
+                    previewPage = 0
+                    loadSelectedImages()
+                }
+            )
+        }
     }
 
     @ViewBuilder
@@ -382,5 +330,133 @@ struct PrintWizardSheetView: View {
                 loadedImagesCache[url] = page.image
             }
         }
+    }
+}
+
+/// Dedicated large-thumbnail picture selection sheet for the Photo Printing Wizard.
+struct PrintPicturePickerSheetView: View {
+    @ObservedObject var viewModel: ViewerViewModel
+    @Binding var selectedURLs: Set<URL>
+    let onDone: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    private let columns = [GridItem(.adaptive(minimum: 150, maximum: 180), spacing: 14)]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Select Pictures to Print")
+                        .font(.headline)
+                    Text("\(selectedURLs.count) of \(viewModel.folderFiles.count) selected")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                Spacer()
+                HStack(spacing: 8) {
+                    Button("Select All") {
+                        selectedURLs = Set(viewModel.folderFiles)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("Current Only") {
+                        if let cur = viewModel.currentURL {
+                            selectedURLs = [cur]
+                        }
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button("Clear") {
+                        selectedURLs.removeAll()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+
+            Divider()
+
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(viewModel.folderFiles, id: \.self) { url in
+                        let isChecked = selectedURLs.contains(url)
+                        Button {
+                            if isChecked {
+                                selectedURLs.remove(url)
+                            } else {
+                                selectedURLs.insert(url)
+                            }
+                        } label: {
+                            VStack(spacing: 6) {
+                                ZStack(alignment: .topTrailing) {
+                                    RoundedRectangle(cornerRadius: 6)
+                                        .fill(Color.black.opacity(0.35))
+                                        .frame(height: 112)
+
+                                    if let thumb = viewModel.thumbnails[url] {
+                                        Image(nsImage: thumb)
+                                            .resizable()
+                                            .aspectRatio(contentMode: .fit)
+                                            .frame(maxWidth: .infinity, maxHeight: 112)
+                                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    } else {
+                                        Image(systemName: "photo")
+                                            .font(.system(size: 28))
+                                            .foregroundColor(.secondary.opacity(0.6))
+                                            .frame(maxWidth: .infinity, maxHeight: 112)
+                                    }
+
+                                    Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
+                                        .font(.system(size: 18))
+                                        .foregroundColor(isChecked ? .accentColor : .white.opacity(0.75))
+                                        .background(Circle().fill(Color.black.opacity(0.55)).padding(2))
+                                        .padding(6)
+                                }
+
+                                Text(url.lastPathComponent)
+                                    .font(.system(size: 11.5, weight: isChecked ? .semibold : .regular))
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                    .foregroundColor(.primary)
+                            }
+                            .padding(8)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .fill(isChecked ? Color.accentColor.opacity(0.16) : Color.white.opacity(0.04))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8)
+                                    .stroke(isChecked ? Color.accentColor : Color.white.opacity(0.1), lineWidth: isChecked ? 2 : 1)
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .onAppear {
+                            viewModel.loadThumbnailIfNeeded(for: url)
+                        }
+                    }
+                }
+                .padding(18)
+            }
+            .background(Color.black.opacity(0.18))
+
+            Divider()
+
+            HStack {
+                Spacer()
+                Button("Done") {
+                    onDone()
+                    dismiss()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
+        .frame(width: 740, height: 560)
     }
 }
