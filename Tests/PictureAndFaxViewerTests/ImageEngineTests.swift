@@ -20,6 +20,11 @@ final class ImageEngineTests: XCTestCase {
     }
 
     func testFolderScanAndNaturalSort() throws {
+        let subA = tempDir.appendingPathComponent("Album10")
+        let subB = tempDir.appendingPathComponent("Album2")
+        try FileManager.default.createDirectory(at: subA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: subB, withIntermediateDirectories: true)
+
         let names = ["img10.png", "img2.png", "img1.jpg", "notes.txt", "scan.tiff"]
         for name in names {
             let fileURL = tempDir.appendingPathComponent(name)
@@ -29,6 +34,7 @@ final class ImageEngineTests: XCTestCase {
         let target = tempDir.appendingPathComponent("img2.png")
         let result = ImageEngine.scanFolder(for: target)
 
+        XCTAssertEqual(result.subfolders.map { $0.lastPathComponent }, ["Album2", "Album10"])
         XCTAssertEqual(result.files.map { $0.lastPathComponent }, ["img1.jpg", "img2.png", "img10.png", "scan.tiff"])
         XCTAssertEqual(result.selectedIndex, 1)
     }

@@ -196,7 +196,7 @@ struct ClassicToolbarView: View {
                     systemName: "rectangle.grid.1x2",
                     isActive: viewModel.showFilmstrip,
                     helpText: "Show/Hide Folder Thumbnails (Cmd+T)",
-                    disabled: viewModel.folderFiles.count <= 1
+                    disabled: viewModel.currentFolder == nil
                 ) {
                     withAnimation(.easeInOut(duration: 0.15)) {
                         viewModel.showFilmstrip.toggle()

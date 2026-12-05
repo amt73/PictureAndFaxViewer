@@ -7,30 +7,40 @@ import UniformTypeIdentifiers
 public enum ImageEngine {
 
     /// Scans the parent folder of `url` (or `url` itself if it's a directory) and returns
-    /// naturally sorted supported image URLs.
-    public static func scanFolder(for url: URL) -> (files: [URL], selectedIndex: Int) {
+    /// the folder URL, naturally sorted subfolders, naturally sorted supported image URLs, and selected index.
+    public static func scanFolder(for url: URL) -> (folder: URL, subfolders: [URL], files: [URL], selectedIndex: Int) {
         var isDir: ObjCBool = false
         let exists = FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir)
-        guard exists else { return ([], 0) }
+        guard exists else { return (url.deletingLastPathComponent(), [], [], 0) }
 
         let folderURL = isDir.boolValue ? url : url.deletingLastPathComponent()
         let contents = (try? FileManager.default.contentsOfDirectory(
             at: folderURL,
-            includingPropertiesForKeys: [.isRegularFileKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
             options: [.skipsHiddenFiles]
         )) ?? []
 
-        let images = contents
-            .filter { SupportedImageFormat.isSupported(url: $0) }
-            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        var subfolders: [URL] = []
+        var images: [URL] = []
+        for item in contents {
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey])
+            if values?.isDirectory == true && values?.isPackage != true {
+                subfolders.append(item)
+            } else if SupportedImageFormat.isSupported(url: item) {
+                images.append(item)
+            }
+        }
+
+        subfolders.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        images.sort { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
 
         if isDir.boolValue {
-            return (images, 0)
+            return (folderURL, subfolders, images, 0)
         }
 
         let targetPath = url.standardizedFileURL.path
         let idx = images.firstIndex { $0.standardizedFileURL.path == targetPath } ?? 0
-        return (images, idx)
+        return (folderURL, subfolders, images, idx)
     }
 
     /// Loads a specific page from an image or multi-page TIFF/Fax file, applying EXIF orientation.

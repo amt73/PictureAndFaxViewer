@@ -35,7 +35,7 @@ struct MainViewerView: View {
                 if !viewModel.isSlideshowActive {
                     VStack(spacing: 8) {
                         Spacer()
-                        if viewModel.showFilmstrip && viewModel.folderFiles.count > 1 {
+                        if viewModel.showFilmstrip && shouldShowFilmstrip {
                             FilmstripView(viewModel: viewModel)
                                 .transition(.move(edge: .bottom).combined(with: .opacity))
                         }
@@ -103,6 +103,10 @@ struct MainViewerView: View {
         }
     }
 
+    private var shouldShowFilmstrip: Bool {
+        viewModel.currentFolder != nil && (viewModel.folderFiles.count > 1 || !viewModel.subfolders.isEmpty || viewModel.canGoToParentFolder)
+    }
+
     private var windowTitle: String {
         guard let url = viewModel.currentURL else {
             return "Windows Picture and Fax Viewer"
@@ -125,8 +129,8 @@ struct MainViewerView: View {
     @ViewBuilder
     private func imageCanvas(image: NSImage, viewportSize: CGSize) -> some View {
         let padding: CGFloat = 40
-        let hasFilmstrip = viewModel.showFilmstrip && viewModel.folderFiles.count > 1
-        let toolbarReserve: CGFloat = (viewModel.isMultiPageDocument ? 140 : 108) + (hasFilmstrip ? 76 : 0)
+        let hasFilmstrip = viewModel.showFilmstrip && shouldShowFilmstrip
+        let toolbarReserve: CGFloat = (viewModel.isMultiPageDocument ? 140 : 108) + (hasFilmstrip ? 78 : 0)
         let usableSize = CGSize(
             width: max(120, viewportSize.width - padding),
             height: max(120, viewportSize.height - toolbarReserve)

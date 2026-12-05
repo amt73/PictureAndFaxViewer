@@ -33,9 +33,9 @@ cat > "$CONTENTS/Info.plist" << 'EOF'
     <key>CFBundleIdentifier</key>
     <string>com.sony.PictureAndFaxViewer</string>
     <key>CFBundleVersion</key>
-    <string>2.3.1</string>
+    <string>2.4.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>2.3.1</string>
+    <string>2.4.0</string>
     <key>CFBundleExecutable</key>
     <string>PictureAndFaxViewer</string>
     <key>CFBundlePackageType</key>

@@ -5,6 +5,8 @@ import SwiftUI
 @MainActor
 public final class ViewerViewModel: ObservableObject {
     // MARK: - Folder & Image State
+    @Published public var currentFolder: URL?
+    @Published public var subfolders: [URL] = []
     @Published public var folderFiles: [URL] = []
     @Published public var currentIndex: Int = 0
     @Published public var currentPage: Int = 0
@@ -71,15 +73,27 @@ public final class ViewerViewModel: ObservableObject {
         return annotations.filter { $0.pageIndex == currentPage }
     }
 
+    public var canGoToParentFolder: Bool {
+        guard let folder = currentFolder else { return false }
+        return folder.standardizedFileURL.path != "/"
+    }
+
     // MARK: - Opening Files & Folders
 
     public func openURL(_ url: URL) {
         let result = ImageEngine.scanFolder(for: url)
+        currentFolder = result.folder
+        subfolders = result.subfolders
         folderFiles = result.files
         currentIndex = result.selectedIndex
         currentPage = 0
         thumbnails.removeAll()
         loadCurrentImage()
+    }
+
+    public func goToParentFolder() {
+        guard let folder = currentFolder, canGoToParentFolder else { return }
+        openURL(folder.deletingLastPathComponent())
     }
 
     public func selectPicture(at index: Int) {
